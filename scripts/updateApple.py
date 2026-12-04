@@ -158,3 +158,93 @@ def is_wfh(entry):
 
 def is_customer_visit(entry):
     title = entry.get("title", "")
+    return re.search(r"\bon-?site\b", title, re.IGNORECASE) is not None or "onsite" in title.lower()
+
+
+# ======================================================================
+# iCloud calendar summary mapping
+# ======================================================================
+
+def get_icloud_summary(entry):
+    title = clean_markdown(entry.get("title", ""))
+
+    # Preserve public holiday names
+    if is_public_holiday(entry):
+        return title
+
+    if is_out_of_office(entry):
+        return "🌴 休み"
+
+    if is_customer_visit(entry):
+        return "🏢 客先"
+
+    if is_wfh(entry):
+        return "🏠 在宅"
+
+    return "🏢 出社"
+
+
+# ======================================================================
+# iCloud ICS generation (docs/time.ics)
+# Contains only summary + date. No work descriptions.
+# ======================================================================
+
+def create_icloud_ics(entries):
+    cal = Calendar()
+    cal.add("prodid", "-//Worklog Automation iCloud//mxp//")
+    cal.add("version", "2.0")
+    cal.add("X-WR-CALNAME", "仕事")
+    cal.add("X-WR-CALDESC", "自動生成された勤務予定")
+
+    for entry in entries:
+        event = Event()
+        event.add("summary", get_icloud_summary(entry))
+        d = datetime.strptime(entry["date"], "%Y-%m-%d").date()
+        event.add("dtstart", d)
+        event.add("dtend", d + timedelta(days=1))
+        event.add("uid", f"icloud-{entry['date']}@worklog")
+        cal.add_component(event)
+
+    return cal.to_ical()
+
+
+# ======================================================================
+# Main
+#
+# Run:
+#   python scripts/updateApple.py .
+#   python scripts/updateApple.py . --full
+#
+# The feed is always rebuilt from ALL markdown files so docs/time.ics
+# stays complete (the --full flag is accepted for workflow compatibility).
+# ======================================================================
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python updateApple.py <file-or-folder> [--full]")
+        sys.exit(1)
+
+    input_path = sys.argv[1]
+
+    markdown_files = find_markdown_files(input_path, full_refresh=True)
+
+    entries = []
+    for file in markdown_files:
+        with open(file, "r", encoding="utf-8-sig") as f:
+            entries.extend(parse_checklist_log(f.read()))
+
+    if not entries:
+        print("ERROR: no calendar entries found; refusing to write an empty feed.")
+        sys.exit(1)
+
+    entries.sort(key=lambda x: x["date"])
+    print(f"Total calendar entries processed: {len(entries)}")
+
+    out_dir = os.path.join(input_path if os.path.isdir(input_path) else ".", "docs")
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, "time.ics")
+
+    with open(out_path, "wb") as f:
+        f.write(create_icloud_ics(entries))
+
+    print(f"Created iCloud calendar feed: {out_path}")

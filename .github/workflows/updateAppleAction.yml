@@ -48,6 +48,8 @@ jobs:
       # Generate iCloud calendar
       - name: Generate iCloud calendar
         run: |
+          # Remove the old feed so a script that silently writes nothing fails the job
+          rm -f docs/time.ics
           if [ "${{ inputs.full_refresh }}" = "true" ]; then
             echo "Running with FULL REFRESH..."
             python scripts/updateApple.py . --full
